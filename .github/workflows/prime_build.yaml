@@ -1,0 +1,59 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install Skia
+        shell: bash
+        run: |
+          skia_url=$(source laf/misc/skia-url.sh | xargs)
+          skia_file=$(basename "$skia_url")
+          curl --ssl-revoke-best-effort -L -o "$skia_file" "$skia_url"
+          unzip "$skia_file" -d skia
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2.28
+        with:
+          key: macos-arm64
+          max-size: 2G
+
+      - uses: aseprite/get-ninja@main
+
+      - name: Generating Makefiles
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.14 \
+            -DENABLE_TESTS=ON \
+            -DENABLE_SCRIPTING=ON \
+            -DENABLE_CCACHE=ON \
+            -DLAF_BACKEND=skia \
+            -DSKIA_DIR=$(realpath skia) \
+            -DSKIA_LIBRARY_DIR=$(realpath skia/out/Release-arm64)
+
+      - name: Compiling
+        run: cd build && ninja
+
+      - name: Running C++ Tests
+        run: cd build && ctest --output-on-failure
+
+      - name: Running CLI Tests
+        shell: bash
+        run: |
+          export ASEPRITE=$PWD/build/bin/aseprite
+          cd tests
+          bash run-tests.sh
